@@ -57,7 +57,7 @@ Tarifa actual de referencia: Octopus 3 (fecha final 10/01/2027).
 
 ## 4b. Objetivos
 - Autoconsumir toda la generación posible.
-- Alcanzar ≥ 60 % del consumo cubierto directamente por solar (ventajas fiscales). Umbral parametrizable.
+- Alcanzar ≥ 50 % del consumo cubierto directamente por solar (ventajas fiscales). Umbral parametrizable.
   - Indicador: cobertura solar = energía solar autoconsumida / (consumo hogar + consumo cargador).
     - Por hora de reloj (balance neto horario): autoconsumo_h = mín(E_generada_h, E_hogar_h + E_cargador_h); red_h = máx(0, E_hogar_h + E_cargador_h − E_generada_h).
   - Criterio: maximizar la cobertura solar minimizando la energía importada de red.
@@ -105,7 +105,7 @@ Tarifa actual de referencia: Octopus 3 (fecha final 10/01/2027).
 ## 8. Dashboard de seguimiento (propuesta, pendiente de validar)
 - Estado actual: modo (solar / forzado / pausado / error), amperios, potencia FV, hogar, cargador, red.
 - Hora en curso: balance neto acumulado (Wh), previsión al cierre, minutos restantes.
-- Cobertura solar: hoy, mes, año (vs. objetivo 60 %), con proyección a fin de año.
+- Cobertura solar: hoy, mes, año (vs. objetivo 50 %), con proyección a fin de año.
 - Gráficos: generación vs. consumo (hogar + cargador) y balance por hora (día/semana/mes).
 - Energía cargada al coche: total y % solar; SoC estimado.
 - Ahorro estimado (€) según tarifa y compensación configuradas.
@@ -120,7 +120,7 @@ Tarifa actual de referencia: Octopus 3 (fecha final 10/01/2027).
 
 ## 10. Riesgos / mejoras posibles
 - Potencia FV pequeña (máx. ~1,8 kW) frente al mínimo de carga (1,4 kW): el excedente rara vez supera 1,4 kW de forma continua; el balance horario (carga a 6 A durante parte de la hora) es clave.
-- Objetivo del 60 % potencialmente inalcanzable con la instalación actual sin batería: validar con consumo anual del hogar y producción anual real (datos no disponibles por ahora).
+- Objetivo del 50 % potencialmente inalcanzable con la instalación actual sin batería: validar con consumo anual del hogar y producción anual real (datos no disponibles por ahora).
 - Comportamiento del ë-C4 ante paradas/arranques repetidos (posible que no reanude tras una pausa larga): validar en pruebas reales.
 - Invierno: entre 14:30 y la puesta de sol queda poco margen solar en laborables.
 - Los últimos minutos de cada hora dejan poco margen de corrección: aplicar margen de seguridad. Propuesta: en los últimos X min (parametrizable, p. ej. 10) solo se arranca si el excedente ya acumulado cubre la carga hasta el final de la hora.

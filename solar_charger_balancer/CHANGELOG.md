@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.5
+- Objetivo de cobertura solar anual por defecto: 50 % (antes 60 %). Las instalaciones ya
+  configuradas conservan su valor: se cambia en Ajustes → Objetivo.
+- Dashboard: indicadores, línea de objetivo y textos al 50 %.
+
 ## 0.9.4
 - MQTT: los valores decimales se redondean a la precisión con la que se muestran en HA antes de
   publicarse, y solo se publica cuando cambia ese valor redondeado. Las variaciones inapreciables

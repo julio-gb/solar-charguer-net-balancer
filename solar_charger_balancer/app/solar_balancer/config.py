@@ -51,7 +51,7 @@ class Config:
     min_off_minutes: int = 5
     disconnect_tolerance_seconds: int = 120
     disconnect_notify_minutes: int = 15
-    coverage_target_percent: int = 60
+    coverage_target_percent: int = 50
     compensation_price: float = 0.02
     contracted_power_p1_kw: float = 4.9
     contracted_power_p2_kw: float = 4.9

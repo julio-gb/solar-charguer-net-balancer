@@ -226,7 +226,7 @@ views:
               {{ (states(entity) | float | round(0) | int ~ ' %') if is_number(states(entity)) else '—' }}
             secondary: Cobertura solar
             icon: mdi:solar-power
-            color: "{{ 'green' if states(entity) | float(0) >= 60 else 'orange' }}"
+            color: "{{ 'green' if states(entity) | float(0) >= 50 else 'orange' }}"
           - type: custom:mushroom-template-card
             entity: sensor.solar_charger_coche_cargado_hoy
             primary: "{{ '%.1f' | format(states(entity) | float(0)) | replace('.', ',') }} kWh"
@@ -478,7 +478,7 @@ views:
                 annotations:
                   yaxis:
                     # «y» entre comillas: el editor de HA lee «y» sin comillas como true (YAML 1.1).
-                    - "y": 60
+                    - "y": 50
                       borderColor: "#4CAF6A"
                       strokeDashArray: 4
               yaxis:
@@ -932,11 +932,11 @@ views:
             icon: mdi:flag-checkered
           - type: gauge
             entity: sensor.solar_charger_cobertura_solar_ano
-            name: Cobertura solar del año (objetivo 60 %)
+            name: Cobertura solar del año (objetivo 50 %)
             min: 0
             max: 100
             needle: true
-            severity: { green: 60, yellow: 40, red: 0 }
+            severity: { green: 50, yellow: 35, red: 0 }
             grid_options: { columns: full }
           - type: entities
             state_color: true
@@ -955,7 +955,7 @@ views:
                     name: Mes
                     format: precision0
               - entity: sensor.solar_charger_faltan_para_objetivo
-                name: Faltan para el 60 %
+                name: Faltan para el 50 %
                 icon: mdi:flag-checkered
 
       # ================================================================== VENTANA EMERGENTE

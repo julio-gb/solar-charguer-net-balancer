@@ -1,5 +1,5 @@
 name: Solar Charger Balancer
-version: "0.9.4"
+version: "0.9.5"
 slug: solar_charger_balancer
 description: Carga el coche con los excedentes solares usando el balance neto horario.
 url: https://github.com/julio-gb/solar-charguer-net-balancer
@@ -50,7 +50,7 @@ options:
   min_off_minutes: 5
   disconnect_tolerance_seconds: 120
   disconnect_notify_minutes: 15
-  coverage_target_percent: 60
+  coverage_target_percent: 50
   compensation_price: 0.02
   contracted_power_p1_kw: 4.9
   contracted_power_p2_kw: 4.9
