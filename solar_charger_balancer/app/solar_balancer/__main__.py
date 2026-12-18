@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 
-from .config import Config, ConfigError
+from .config import Config, ConfigError, limit_for
 from .ha_client import HAClient, HAError, get_mqtt_service, supervisor_token
 from .mqtt_bridge import MqttBridge
 from .service import Balancer
@@ -83,7 +83,7 @@ class Runner:
             logging.getLogger().setLevel(config.log_level.upper())
             balancer = Balancer(config, self.ha, self.tz, self.bridge)
             balancer.restore(self.state if self.state is not None else load_state(), balancer.now())
-            self.bridge.set_number_limits({"forced_current": (config.min_current, config.max_current)})
+            self.bridge.set_number_limits({"forced_current": (config.min_current, max(limit_for(config, "P1"), limit_for(config, "P2")))})
             self.balancer = balancer
             _LOGGER.info("Control en marcha con la configuración actual")
             session_stop = asyncio.Event()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.6
+- Intensidad máxima por periodo de potencia: `max_current_p1` (punta: laborables de 8 a 24 h) y
+  `max_current_p2` (valle: 0-8 h, fines de semana y festivos). 0 usa `max_current`. Rigen en las
+  decisiones solares y en la carga forzada, y bajan la intensidad al instante al entrar en un
+  periodo más restrictivo (p. ej. a las 8:00).
+- Potencia contratada con historial: la nueva opción `power_changes` (lista de
+  `{since: AAAA-MM-DD, p1: kW, p2: kW}`) indica desde qué día rige cada potencia. Los días anteriores
+  al primer cambio usan `contracted_power_p1_kw`/`p2_kw`. El término de potencia de los costes
+  (mes, previsión, factura con Datadis) se calcula día a día, así que un cambio de potencia ya no
+  reescribe el pasado del mes en curso.
+
 ## 0.9.5
 - Objetivo de cobertura solar anual por defecto: 50 % (antes 60 %). Las instalaciones ya
   configuradas conservan su valor: se cambia en Ajustes → Objetivo.

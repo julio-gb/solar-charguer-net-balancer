@@ -53,6 +53,8 @@ SECTIONS = [
         _num("voltage", "Tensión", "Tensión de la instalación.", "int", 100, 400, 1, "V"),
         _num("min_current", "Intensidad mínima", "Mínimo que admite el cargador.", "int", 1, 32, 1, "A"),
         _num("max_current", "Intensidad máxima", "Límite configurado en el cargador.", "int", 1, 32, 1, "A"),
+        _num("max_current_p1", "Intensidad máxima en punta (P1)", "Laborables de 8 a 24 h. 0 = usar la intensidad máxima general.", "int", 0, 32, 1, "A"),
+        _num("max_current_p2", "Intensidad máxima en valle (P2)", "De 0 a 8 h, fines de semana y festivos. 0 = usar la intensidad máxima general.", "int", 0, 32, 1, "A"),
     ]},
     {"title": "Coche y calendario", "fields": [
         _entity("car_soc_entity", "Batería del coche", "Opcional. Se usa como punto de partida de la estimación.", ["sensor"], ["%"], ["battery"], required=False),
@@ -181,6 +183,9 @@ def check(raw: dict) -> tuple[dict, dict[str, str]]:
         errors["charger_stop_entity"] = "Con un botón de iniciar carga hace falta el botón de parar."
     if not errors and clean["max_current"] < clean["min_current"]:
         errors["max_current"] = "Debe ser mayor o igual que la intensidad mínima."
+    for key in ("max_current_p1", "max_current_p2"):
+        if not errors and 0 < clean[key] < clean["min_current"]:
+            errors[key] = "Debe ser 0 o mayor o igual que la intensidad mínima."
     return clean, errors
 
 

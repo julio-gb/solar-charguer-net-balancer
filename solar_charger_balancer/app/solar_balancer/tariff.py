@@ -24,3 +24,7 @@ class Tariff:
             if period.days == kind and period.start_min <= minute < period.end_min:
                 return period.price
         return None
+
+    def power_period(self, when: datetime, workday_override: bool | None = None) -> str:
+        """Periodo de potencia 2.0TD: P1 (punta) laborables de 8 a 24 h; P2 (valle) el resto."""
+        return "P1" if self.is_workday(when, workday_override) and when.hour >= 8 else "P2"

@@ -64,3 +64,35 @@ def test_month_forecast_uses_recent_complete_days():
     assert [r["d"] for r in fc["dias"]][-1] == "2026-10-22"
     row = fc["dias"][0]
     assert row["fijo"] + row["energia"] + row["impuestos"] == pytest.approx(row["total"], abs=0.02)
+
+
+def test_power_change_does_not_rewrite_past_days():
+    from datetime import date
+    from dataclasses import replace
+    from solar_balancer.config import PowerChange
+
+    cfg = make_config()
+    new = replace(cfg, power_changes=(PowerChange(date(2026, 12, 18), 3.5, 3.9),))
+    day = lambda d: _rec(0, 1, 0.1, hour=f"2026-12-{d:02d}T12:00:00+01:00")  # noqa: E731
+    old_rate = cfg.contracted_power_p1_kw * cfg.power_price_p1 + cfg.contracted_power_p2_kw * cfg.power_price_p2
+    new_rate = 3.5 * cfg.power_price_p1 + 3.9 * cfg.power_price_p2
+    assert compute_bill([day(17)], 1, new).power == pytest.approx(old_rate)
+    assert compute_bill([day(18)], 1, new).power == pytest.approx(new_rate)
+    # Mes con 17 días a la potencia antigua y 2 a la nueva (17 y 18 de diciembre -> 1 + 1).
+    assert compute_bill([day(17), day(18)], 2, new).power == pytest.approx(old_rate + new_rate)
+
+
+def test_max_current_depends_on_power_period():
+    from dataclasses import replace
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solar_balancer.config import limit_for
+    from solar_balancer.tariff import Tariff
+
+    cfg = replace(make_config(), max_current_p1=15, max_current_p2=16)
+    tariff, tz = Tariff(cfg), ZoneInfo("Europe/Madrid")
+    assert tariff.power_period(datetime(2026, 12, 18, 7, 59, tzinfo=tz)) == "P2"  # viernes antes de las 8
+    assert tariff.power_period(datetime(2026, 12, 18, 8, 0, tzinfo=tz)) == "P1"
+    assert tariff.power_period(datetime(2026, 12, 19, 12, 0, tzinfo=tz)) == "P2"  # sábado
+    assert limit_for(cfg, "P1") == 15 and limit_for(cfg, "P2") == 16
+    assert limit_for(replace(cfg, max_current_p1=0), "P1") == cfg.max_current

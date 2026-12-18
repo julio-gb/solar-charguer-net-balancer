@@ -18,6 +18,13 @@ class TariffPeriod:
 
 
 @dataclass(frozen=True)
+class PowerChange:
+    since: date  # primer día (incluido) en que rige esta potencia
+    p1_kw: float
+    p2_kw: float
+
+
+@dataclass(frozen=True)
 class Config:
     generation_power_entity: str
     home_power_entity: str
@@ -38,6 +45,9 @@ class Config:
     voltage: int = 230
     min_current: int = 6
     max_current: int = 21
+    # Límites por periodo de potencia (P1 punta: laborables 8-24 h; P2 valle: resto). 0 = usar max_current.
+    max_current_p1: int = 0
+    max_current_p2: int = 0
     poll_interval_seconds: int = 30
     decision_interval_minutes: int = 5
     end_of_hour_window_minutes: int = 10
@@ -65,7 +75,24 @@ class Config:
     charging_efficiency: float = 0.9
     holidays: frozenset[date] = field(default_factory=frozenset)
     tariff_periods: tuple[TariffPeriod, ...] = ()
+    # Cambios de potencia contratada con fecha: los días anteriores al primero usan contracted_power_*.
+    power_changes: tuple[PowerChange, ...] = ()
     log_level: str = "info"
+
+
+def limit_for(cfg: Config, period: str) -> int:
+    """Intensidad máxima del periodo de potencia 'P1' o 'P2' (la general si no se ha fijado)."""
+    value = cfg.max_current_p1 if period == "P1" else cfg.max_current_p2
+    return value if value > 0 else cfg.max_current
+
+
+def power_on(cfg: Config, day: date) -> tuple[float, float]:
+    """Potencia contratada (P1, P2) que regía el día `day`."""
+    p1, p2 = cfg.contracted_power_p1_kw, cfg.contracted_power_p2_kw
+    for change in cfg.power_changes:
+        if change.since <= day:
+            p1, p2 = change.p1_kw, change.p2_kw
+    return p1, p2
 
 
 class ConfigError(ValueError):
@@ -109,6 +136,9 @@ def parse_config(raw: dict) -> Config:
     max_current = int(raw.get("max_current", 21))
     if max_current < min_current:
         raise ConfigError("max_current debe ser mayor o igual que min_current")
+    for key in ("max_current_p1", "max_current_p2"):
+        if 0 < int(raw.get(key) or 0) < min_current:
+            raise ConfigError(f"{key} debe ser 0 o mayor o igual que min_current")
 
     known = {f for f in Config.__dataclass_fields__}
     values = {k: v for k, v in raw.items() if k in known}
@@ -131,6 +161,9 @@ def parse_config(raw: dict) -> Config:
     values["home_includes_charger"] = str(values.get("home_includes_charger", False)).lower() in ("true", "1", "si", "sí", "on")
     values["holidays"] = frozenset(date.fromisoformat(d) for d in raw.get("holidays") or [])
     values["tariff_periods"] = tuple(periods)
+    values["power_changes"] = tuple(sorted(
+        (PowerChange(date.fromisoformat(str(c["since"])), float(c["p1"]), float(c["p2"]))
+         for c in raw.get("power_changes") or []), key=lambda c: c.since))
     return Config(**values)
 
 

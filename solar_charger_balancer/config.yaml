@@ -1,5 +1,5 @@
 name: Solar Charger Balancer
-version: "0.9.5"
+version: "0.9.6"
 slug: solar_charger_balancer
 description: Carga el coche con los excedentes solares usando el balance neto horario.
 url: https://github.com/julio-gb/solar-charguer-net-balancer
@@ -37,6 +37,8 @@ options:
   voltage: 230
   min_current: 6
   max_current: 21
+  max_current_p1: 0
+  max_current_p2: 0
   poll_interval_seconds: 30
   decision_interval_minutes: 5
   end_of_hour_window_minutes: 10
@@ -71,6 +73,7 @@ options:
     - { days: laborable, start: "18:00", end: "22:00", price: 0.1976 }
     - { days: laborable, start: "22:00", end: "24:00", price: 0.1186 }
     - { days: festivo, start: "00:00", end: "24:00", price: 0.0872 }
+  power_changes: []
   log_level: info
 schema:
   generation_power_entity: str?
@@ -94,6 +97,8 @@ schema:
   voltage: int(100,400)
   min_current: int(1,32)
   max_current: int(1,32)
+  max_current_p1: int(0,32)
+  max_current_p2: int(0,32)
   poll_interval_seconds: int(10,300)
   decision_interval_minutes: int(1,30)
   end_of_hour_window_minutes: int(0,30)
@@ -126,4 +131,8 @@ schema:
       start: match(^([01]\d|2[0-3]):[0-5]\d$)
       end: match(^(([01]\d|2[0-3]):[0-5]\d|24:00)$)
       price: float(0,)
+  power_changes:
+    - since: match(^\d{4}-\d{2}-\d{2}$)
+      p1: float(0.1,15)
+      p2: float(0.1,15)
   log_level: list(debug|info|warning|error)

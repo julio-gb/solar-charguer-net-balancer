@@ -11,7 +11,7 @@ import calendar
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from .config import Config
+from .config import Config, power_on
 from .energy import HourRecord
 
 # Cuota mínima del impuesto eléctrico para uso no industrial: 1 €/MWh consumido.
@@ -40,12 +40,26 @@ class Bill:
                 "iva": r(self.vat), "solar_wallet": r(-self.wallet)}
 
 
+def _daily_power_cost(records: list[HourRecord], cfg: Config) -> float:
+    """Término de potencia medio por día, con la potencia que regía cada día de los registros."""
+    if records:
+        first, last = min(r.start.date() for r in records), max(r.start.date() for r in records)
+        span = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    else:
+        span = [date.today()]
+    rates = []
+    for day in span:
+        p1, p2 = power_on(cfg, day)
+        rates.append(p1 * cfg.power_price_p1 + p2 * cfg.power_price_p2)
+    return sum(rates) / len(rates)
+
+
 def compute_bill(records: list[HourRecord], days: float, cfg: Config, with_compensation: bool = True) -> Bill:
     import_kwh = sum(r.grid_import for r in records)
     export_kwh = sum(r.grid_export for r in records)
     energy = sum(r.grid_import * r.price for r in records)
     compensation = sum(r.grid_export * r.compensation for r in records) if with_compensation else 0.0
-    power = days * (cfg.contracted_power_p1_kw * cfg.power_price_p1 + cfg.contracted_power_p2_kw * cfg.power_price_p2)
+    power = days * _daily_power_cost(records, cfg)
     other = days * (cfg.social_bonus_per_day + cfg.meter_rental_per_day)
     net_energy = energy - compensation
     wallet = max(0.0, -net_energy)

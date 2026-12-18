@@ -5,12 +5,13 @@ import asyncio
 import json
 import logging
 from collections import deque
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .billing import compensation_effect, compute_bill, month_forecast, solar_value
 from .charger import Charger, ChargerEntities, ChargerReadings
-from .config import Config
+from .config import Config, limit_for, power_on
 from . import datadis
 from .controller import ControlInputs, ControlParams, decide, minutes_left_in_hour
 from .energy import CounterTracker, HourRecord, compute_stats, coverage, daily_history, month_split
@@ -161,6 +162,10 @@ class Balancer:
         self.events.appendleft({"time": stamp.strftime("%d/%m %H:%M"), "level": level, "text": text})
         _LOGGER.log(logging.getLevelName(level.upper()), text)
 
+    def max_current_at(self, when: datetime) -> int:
+        """Intensidad máxima permitida a esa hora según el periodo de potencia (P1 o P2)."""
+        return limit_for(self.cfg, self.tariff.power_period(when, self.workday_override))
+
     def _price(self, when: datetime) -> float:
         price = self.tariff.price_at(when, self.workday_override)
         return price if price is not None else 0.0
@@ -209,7 +214,8 @@ class Balancer:
             if key == "forced_hours":
                 self.forced_inputs["hours"] = value
             else:
-                self.forced_inputs["current"] = max(self.cfg.min_current, min(self.cfg.max_current, int(value)))
+                top = max(limit_for(self.cfg, "P1"), limit_for(self.cfg, "P2"))
+                self.forced_inputs["current"] = max(self.cfg.min_current, min(top, int(value)))
         elif key == "forced_schedule":
             try:
                 start = parse_start(self.forced_inputs["start"], now)
@@ -449,10 +455,12 @@ class Balancer:
             self.forced = None
             self.forced_message = "Sin carga programada"
             self.last_decision_at = None
+        limit = self.max_current_at(now)
         if self.forced and self.forced.is_active(now):
             self.mode = "Carga forzada"
-            self.charger.set_desired(True, self.forced.current_a)
-            self.forced_message = f"En curso hasta {self.forced.end:%H:%M} · {self.forced.current_a} A"
+            amps = max(self.cfg.min_current, min(self.forced.current_a, limit))
+            self.charger.set_desired(True, amps)
+            self.forced_message = f"En curso hasta {self.forced.end:%H:%M} · {amps} A"
             return
         if not self.enabled:
             self.mode = "Manual (control desactivado)"
@@ -464,6 +472,10 @@ class Balancer:
             self.decision = None
             return
 
+        # Cambio de periodo (p. ej. a las 8:00 de un laborable): bajar al instante si se supera el límite.
+        if self.charger.desired_on and (self.charger.desired_current or 0) > limit:
+            self.event(f"Límite de intensidad del periodo: {self.charger.desired_current} → {limit} A")
+            self.charger.set_desired(True, limit)
         due = (self.last_decision_at is None or
                now - self.last_decision_at >= timedelta(minutes=self.cfg.decision_interval_minutes))
         if not due:
@@ -472,7 +484,7 @@ class Balancer:
         current = self.charger.desired_current or self.cfg.min_current
         d = decide(ControlInputs(now, self.acc["gen"], self.acc["home"], self.acc["ev"],
                                  self.powers["gen"], self.powers["home"], charging, current, self.last_switch),
-                   self.params)
+                   replace(self.params, max_current=limit))
         self.decision, self.last_decision_at = d, now
         self._decided = True
         if d.charge != charging or self.charger.desired_on is None:
@@ -621,7 +633,8 @@ class Balancer:
             return
         closed = self.records + ([self._record(self.prev["hour"], self.prev["acc"])] if self.prev else [])
         pct, attrs = self.datadis.compare(closed, now, self.tz)
-        attrs["potencia_contratada"] = {"p1": self.cfg.contracted_power_p1_kw, "p2": self.cfg.contracted_power_p2_kw}
+        p1, p2 = power_on(self.cfg, self.now().date())
+        attrs["potencia_contratada"] = {"p1": p1, "p2": p2}
         self.pub.publish_state("datadis_check", pct, attrs)
 
         # Factura con el consumo del contador: mes en curso (con detalle por día) y mes anterior.
