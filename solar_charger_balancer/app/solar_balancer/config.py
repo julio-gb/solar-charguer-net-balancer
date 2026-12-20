@@ -51,6 +51,9 @@ class Config:
     max_current_p2: int = 0
     # DLB virtual: techo dinámico de intensidad para que casa + coche no superen la potencia contratada.
     voltage_entity: str = ""  # tensión real de la red (V); si falta se usa `voltage`
+    # Potencia de la casa para el DLB. Mejor la lectura directa del medidor (Shelly): los sensores derivados
+    # (min_max, template) solo se refrescan al cambiar y parecerían caducados. Si falta, home_power_entity.
+    dlb_home_entity: str = ""
     dlb_margin_w: int = 60  # margen bajo la potencia contratada
     dlb_interval_seconds: int = 5
     dlb_pause_delay_seconds: int = 10  # tiempo por debajo del mínimo antes de pausar la carga
@@ -159,7 +162,7 @@ def parse_config(raw: dict) -> Config:
     known = {f for f in Config.__dataclass_fields__}
     values = {k: v for k, v in raw.items() if k in known}
     optional = ("car_soc_entity", "workday_entity", "charger_stop_entity", "charger_current_apply_entity",
-                "charger_current_readback_entity", "charger_state_entity", "voltage_entity")
+                "charger_current_readback_entity", "charger_state_entity", "voltage_entity", "dlb_home_entity")
     for key in optional:
         values[key] = str(values.get(key) or "").strip()
     start_domain = values["charger_start_entity"].split(".", 1)[0]

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+- Nueva opción `dlb_home_entity`: lectura de la potencia de la casa para el DLB. Los sensores
+  derivados (agregados, min_max) solo se refrescan al cambiar el valor y el DLB los daba por
+  caducados con la casa en reposo; con la lectura directa del medidor (se actualiza cada ~15 s) no
+  ocurre. Si se deja vacía se usa la potencia del hogar de siempre.
+
 ## 0.10.0
 - **DLB virtual** (límite dinámico de potencia). Casa + coche no superan la potencia contratada del
   periodo menos un margen (`dlb_margin_w`, 60 W). El techo de intensidad es

@@ -55,6 +55,7 @@ SECTIONS = [
         _num("max_current", "Intensidad máxima", "Tope absoluto del cargador. Los límites por periodo se derivan de la potencia contratada (sección Factura) y del DLB.", "int", 1, 32, 1, "A"),
     ]},
     {"title": "DLB (límite dinámico de potencia)", "fields": [
+        _entity("dlb_home_entity", "Potencia del hogar para el DLB", "Opcional. Lectura directa del medidor de la casa (sin el cargador); se refresca aunque el valor no cambie. Si falta se usa la potencia del hogar de la sección «Placas y hogar».", ["sensor"], POWER_UNITS, ["power"], required=False),
         _entity("voltage_entity", "Tensión real de la red", "Opcional. Sensor de tensión (V); si falta se usa la tensión fija de la sección Cargador.", ["sensor"], ["V"], ["voltage"], required=False),
         _num("dlb_margin_w", "Margen bajo la potencia contratada", "El DLB limita la carga para que casa + coche queden esta potencia por debajo de la contratada del periodo.", "int", 0, 1000, 10, "W"),
         _num("dlb_interval_seconds", "Intervalo del DLB", "Cada cuánto recalcula el techo de intensidad.", "int", 2, 30, 1, "s"),

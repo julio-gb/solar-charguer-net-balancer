@@ -1,5 +1,5 @@
 name: Solar Charger Balancer
-version: "0.10.0"
+version: "0.10.1"
 slug: solar_charger_balancer
 description: Carga el coche con los excedentes solares usando el balance neto horario.
 url: https://github.com/julio-gb/solar-charguer-net-balancer
@@ -40,6 +40,7 @@ options:
   max_current_p1: 0
   max_current_p2: 0
   voltage_entity: ""
+  dlb_home_entity: ""
   dlb_margin_w: 60
   dlb_interval_seconds: 5
   dlb_pause_delay_seconds: 10
@@ -107,6 +108,7 @@ schema:
   max_current_p1: int(0,32)
   max_current_p2: int(0,32)
   voltage_entity: str?
+  dlb_home_entity: str?
   dlb_margin_w: int(0,1000)
   dlb_interval_seconds: int(2,30)
   dlb_pause_delay_seconds: int(0,120)

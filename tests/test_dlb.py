@@ -508,3 +508,11 @@ def test_run_starts_the_fast_dlb_loop_and_stops_cleanly(monkeypatch):
         assert not b._dlb_running
 
     run(scenario())
+
+
+def test_dlb_can_read_the_house_from_a_dedicated_meter_entity():
+    b, ha = make_service(dlb_home_entity="sensor.meter_home")
+    ha.set("sensor.meter_home", 1.83, "kW", stamp=ha.stamp)
+    ha.set("sensor.home_power", 0.1, "kW", stamp=ha.stamp)                  # el sensor derivado no se usa en el DLB
+    run(b.dlb_tick())
+    assert b.dlb_out.home_kw == 1.83 and b.dlb_out.cap == 8

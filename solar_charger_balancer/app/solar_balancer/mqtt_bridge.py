@@ -177,7 +177,7 @@ class MqttBridge:
 
     def _device(self) -> dict:
         return {"identifiers": [PREFIX], "name": DEVICE_NAME, "manufacturer": "Solar Charger Net Balancer",
-                "model": "Addon Home Assistant", "sw_version": "0.10.0"}
+                "model": "Addon Home Assistant", "sw_version": "0.10.1"}
 
     def _discovery(self, entity: Entity) -> dict:
         extra = dict(entity.extra)

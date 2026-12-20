@@ -23,7 +23,7 @@ from .storage import save_state
 from .tariff import Tariff
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 KEEP_DAYS = 400
 TRACE_LEN = 2500
 # Una potencia doméstica mayor que esto es una lectura errónea del sensor (p. ej. el Beny
@@ -646,7 +646,7 @@ class Balancer:
         """Ciclo rápido del DLB: lee la casa y el cargador, recalcula el techo y lo aplica al instante."""
         now = self.now()
         c = self.cfg
-        ids = [c.home_power_entity, c.charger_power_entity, c.voltage_entity, c.charger_start_entity,
+        ids = [c.dlb_home_entity or c.home_power_entity, c.charger_power_entity, c.voltage_entity, c.charger_start_entity,
                c.charger_current_entity, c.charger_current_readback_entity, c.charger_state_entity]
         home, ev, volt, ch_start, ch_cur, ch_readback, ch_state = await asyncio.gather(*(self._read(i) for i in ids))
         await self._ingest_charger(ChargerReadings(ch_start, ch_cur, ch_readback, ch_state), now)
