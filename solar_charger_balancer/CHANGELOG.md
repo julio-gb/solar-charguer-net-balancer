@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.2
+- Los atributos de `DLB estado` ya no incluyen valores en vivo (casa, total, tensión, motivo), que
+  cambiaban en cada ciclo de 5 s y llenaban el historial de HA. Quedan los que cambian poco
+  (periodo, límite, objetivo, intensidad que caben/pedida/aplicada). El motivo sigue en el registro
+  de eventos y la traza del addon.
+
 ## 0.10.1
 - Nueva opción `dlb_home_entity`: lectura de la potencia de la casa para el DLB. Los sensores
   derivados (agregados, min_max) solo se refrescan al cambiar el valor y el DLB los daba por
