@@ -23,7 +23,7 @@ from .storage import save_state
 from .tariff import Tariff
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "0.10.2"
+VERSION = "0.10.3"
 KEEP_DAYS = 400
 TRACE_LEN = 2500
 # Una potencia doméstica mayor que esto es una lectura errónea del sensor (p. ej. el Beny
@@ -695,9 +695,9 @@ class Balancer:
         # Solo atributos que cambian poco: los valores en vivo (casa, total, tensión, motivo) cambiarían en cada
         # ciclo y llenarían el historial de HA; están en la traza del addon y en el último evento.
         attrs = {"modo": mode, "periodo": period, "limite_kw": limit_kw, "objetivo_kw": out.target_kw,
-                 "caben_a": out.headroom_a, "pide_a": self.request[1] if self.request and self.request[0] else None,
+                 "caben_a": out.headroom_a, "pide_a": self.request[1] if self.request and self.request[0] else 0,
                  "aplicado_a": final[1] if final and final[0] else 0,
-                 "parada_por_reinicio": self.hold_until.isoformat() if self.hold_until else None}
+                 "parada_por_reinicio": self.hold_until.strftime("%H:%M") if self.hold_until else "no"}
         p("dlb_state", out.state if self.dlb_active else f"{out.state} (solo registro)", attrs)
         p("dlb_cap", out.cap)
         # Latido: se publica en cada ciclo aunque no cambie; en HA caduca si el addon deja de publicarlo.

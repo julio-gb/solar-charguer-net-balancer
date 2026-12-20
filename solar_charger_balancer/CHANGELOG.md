@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.3
+- Atributos de `DLB estado` sin valores nulos: «pide_a» es 0 cuando no se pide carga y
+  «parada_por_reinicio» es «no» o la hora a la que caduca la parada. El dashboard ya no muestra
+  «Desconocido» en esas filas. El latido del DLB se muestra como «Conectado/Desconectado».
+
 ## 0.10.2
 - Los atributos de `DLB estado` ya no incluyen valores en vivo (casa, total, tensión, motivo), que
   cambiaban en cada ciclo de 5 s y llenaban el historial de HA. Quedan los que cambian poco

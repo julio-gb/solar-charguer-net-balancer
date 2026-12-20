@@ -122,7 +122,7 @@ ENTITIES: list[Entity] = [
     _sensor("dlb_state", "DLB estado", icon="mdi:shield-check", attrs=True),
     _sensor("dlb_cap", "DLB intensidad máxima", "A", "current", "measurement", "mdi:current-ac", 0, attrs=True),
     # Latido: caduca a los 60 s si el addon deja de publicarlo (el vigilante de HA actúa entonces).
-    Entity("binary_sensor", "dlb_ok", "DLB vigilancia", {"device_class": "running", "expire_after": 60}),
+    Entity("binary_sensor", "dlb_ok", "DLB vigilancia", {"device_class": "connectivity", "expire_after": 60}),
     Entity("switch", "dlb_enabled", "DLB activo", {"icon": "mdi:shield-lock"}),
     # Potencia contratada y periodo vigentes: fuente única para HA. Conservan el último valor aunque
     # el addon no esté (sin topic de disponibilidad, el mensaje retenido sigue valiendo).
@@ -177,7 +177,7 @@ class MqttBridge:
 
     def _device(self) -> dict:
         return {"identifiers": [PREFIX], "name": DEVICE_NAME, "manufacturer": "Solar Charger Net Balancer",
-                "model": "Addon Home Assistant", "sw_version": "0.10.2"}
+                "model": "Addon Home Assistant", "sw_version": "0.10.3"}
 
     def _discovery(self, entity: Entity) -> dict:
         extra = dict(entity.extra)
