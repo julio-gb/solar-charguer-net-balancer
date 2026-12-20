@@ -82,17 +82,37 @@ def test_power_change_does_not_rewrite_past_days():
     assert compute_bill([day(17), day(18)], 2, new).power == pytest.approx(old_rate + new_rate)
 
 
-def test_max_current_depends_on_power_period():
+def test_period_and_static_limit_come_from_the_tariff_power():
     from dataclasses import replace
-    from datetime import datetime
+    from datetime import date, datetime
     from zoneinfo import ZoneInfo
-    from solar_balancer.config import limit_for
+    from solar_balancer.config import PowerChange, contracted_kw, static_limit
     from solar_balancer.tariff import Tariff
 
-    cfg = replace(make_config(), max_current_p1=15, max_current_p2=16)
+    cfg = replace(make_config(), power_changes=(PowerChange(date(2026, 12, 18), 3.5, 3.9),),
+                  contracted_power_p1_kw=4.9, contracted_power_p2_kw=4.9)
     tariff, tz = Tariff(cfg), ZoneInfo("Europe/Madrid")
     assert tariff.power_period(datetime(2026, 12, 18, 7, 59, tzinfo=tz)) == "P2"  # viernes antes de las 8
     assert tariff.power_period(datetime(2026, 12, 18, 8, 0, tzinfo=tz)) == "P1"
     assert tariff.power_period(datetime(2026, 12, 19, 12, 0, tzinfo=tz)) == "P2"  # sábado
-    assert limit_for(cfg, "P1") == 15 and limit_for(cfg, "P2") == 16
-    assert limit_for(replace(cfg, max_current_p1=0), "P1") == cfg.max_current
+    assert contracted_kw(cfg, "P1", date(2026, 12, 18)) == 3.5 and contracted_kw(cfg, "P1", date(2026, 12, 17)) == 4.9
+    # (3,5 kW - 60 W) / 230 V = 14,96 A -> 14 A; (3,9 - 0,06) / 230 = 16,7 A -> 16 A
+    assert static_limit(cfg, "P1", date(2026, 12, 18)) == 14
+    assert static_limit(cfg, "P2", date(2026, 12, 18)) == 16
+    # Antes del cambio rige la potencia antigua y el tope absoluto del cargador manda.
+    assert static_limit(cfg, "P1", date(2026, 12, 17)) == cfg.max_current
+
+
+def test_power_period_is_conservative_when_sources_disagree():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solar_balancer.tariff import Tariff
+
+    tariff, tz = Tariff(make_config()), ZoneInfo("Europe/Madrid")
+    christmas = datetime(2026, 12, 25, 12, 0, tzinfo=tz)  # viernes, festivo nacional
+    assert tariff.power_period(christmas) == "P2"
+    assert tariff.power_period(christmas, workday_override=False) == "P2"
+    assert tariff.power_period(christmas, workday_override=True) == "P1"  # discrepancia: gana la potencia más baja
+    regional = datetime(2026, 5, 15, 12, 0, tzinfo=tz)  # viernes laborable que un sensor puede marcar festivo local
+    assert tariff.power_period(regional, workday_override=False) == "P1"
+    assert tariff.power_period(datetime(2026, 12, 20, 12, 0, tzinfo=tz), workday_override=True) == "P2"  # domingo

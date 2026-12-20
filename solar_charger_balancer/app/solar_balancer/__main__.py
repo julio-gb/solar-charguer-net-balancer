@@ -10,12 +10,12 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 
-from .config import Config, ConfigError, limit_for
+from .config import Config, ConfigError, static_limit
 from .ha_client import HAClient, HAError, get_mqtt_service, supervisor_token
 from .mqtt_bridge import MqttBridge
 from .service import Balancer
 from .settings import check, load_raw, validate
-from .storage import load_state
+from .storage import load_state, save_state
 from .web import create_app
 
 _LOGGER = logging.getLogger("solar_balancer")
@@ -83,7 +83,9 @@ class Runner:
             logging.getLogger().setLevel(config.log_level.upper())
             balancer = Balancer(config, self.ha, self.tz, self.bridge)
             balancer.restore(self.state if self.state is not None else load_state(), balancer.now())
-            self.bridge.set_number_limits({"forced_current": (config.min_current, max(limit_for(config, "P1"), limit_for(config, "P2")))})
+            today = balancer.now().date()
+            top = max(static_limit(config, "P1", today), static_limit(config, "P2", today), config.min_current)
+            self.bridge.set_number_limits({"forced_current": (config.min_current, top)})
             self.balancer = balancer
             _LOGGER.info("Control en marcha con la configuración actual")
             session_stop = asyncio.Event()
@@ -92,6 +94,13 @@ class Runner:
                 await balancer.run(session_stop)
             finally:
                 watcher.cancel()
+                if stop.is_set():
+                    # Parada real del addon (no un cambio de ajustes): la carga no debe quedar sin vigilancia.
+                    await balancer.shutdown_stop()
+                    try:
+                        save_state(balancer.snapshot())
+                    except OSError as err:
+                        _LOGGER.error("No se pudo guardar el estado: %s", err)
                 self.state = balancer.snapshot()
                 self.balancer = None
 

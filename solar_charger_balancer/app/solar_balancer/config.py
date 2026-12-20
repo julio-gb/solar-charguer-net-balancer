@@ -45,9 +45,18 @@ class Config:
     voltage: int = 230
     min_current: int = 6
     max_current: int = 21
-    # Límites por periodo de potencia (P1 punta: laborables 8-24 h; P2 valle: resto). 0 = usar max_current.
+    # OBSOLETOS desde la 0.10: los límites por periodo se derivan de la potencia contratada de la
+    # tarifa (un solo dato). Se aceptan para no invalidar opciones antiguas, pero se ignoran.
     max_current_p1: int = 0
     max_current_p2: int = 0
+    # DLB virtual: techo dinámico de intensidad para que casa + coche no superen la potencia contratada.
+    voltage_entity: str = ""  # tensión real de la red (V); si falta se usa `voltage`
+    dlb_margin_w: int = 60  # margen bajo la potencia contratada
+    dlb_interval_seconds: int = 5
+    dlb_pause_delay_seconds: int = 10  # tiempo por debajo del mínimo antes de pausar la carga
+    dlb_up_hold_seconds: int = 60  # margen sostenido antes de subir la intensidad
+    dlb_resume_hold_seconds: int = 180  # margen sostenido antes de reanudar tras una pausa
+    dlb_data_max_age_seconds: int = 90  # antigüedad máxima de la potencia del hogar
     poll_interval_seconds: int = 30
     decision_interval_minutes: int = 5
     end_of_hour_window_minutes: int = 10
@@ -80,12 +89,6 @@ class Config:
     log_level: str = "info"
 
 
-def limit_for(cfg: Config, period: str) -> int:
-    """Intensidad máxima del periodo de potencia 'P1' o 'P2' (la general si no se ha fijado)."""
-    value = cfg.max_current_p1 if period == "P1" else cfg.max_current_p2
-    return value if value > 0 else cfg.max_current
-
-
 def power_on(cfg: Config, day: date) -> tuple[float, float]:
     """Potencia contratada (P1, P2) que regía el día `day`."""
     p1, p2 = cfg.contracted_power_p1_kw, cfg.contracted_power_p2_kw
@@ -93,6 +96,20 @@ def power_on(cfg: Config, day: date) -> tuple[float, float]:
         if change.since <= day:
             p1, p2 = change.p1_kw, change.p2_kw
     return p1, p2
+
+
+def contracted_kw(cfg: Config, period: str, day: date) -> float:
+    """Potencia contratada (kW) del periodo 'P1' o 'P2' el día `day`: la misma de la tarifa."""
+    p1, p2 = power_on(cfg, day)
+    return p1 if period == "P1" else p2
+
+
+def static_limit(cfg: Config, period: str, day: date) -> int:
+    """Intensidad máxima (A) que cabe en el periodo con la casa en reposo: se deriva de la
+    potencia contratada menos el margen del DLB, a la tensión alta de referencia (sin pasarse)."""
+    kw = contracted_kw(cfg, period, day) - cfg.dlb_margin_w / 1000.0
+    amps = int(max(0, round(kw * 1000)) // cfg.voltage)
+    return max(0, min(cfg.max_current, amps))
 
 
 class ConfigError(ValueError):
@@ -136,14 +153,13 @@ def parse_config(raw: dict) -> Config:
     max_current = int(raw.get("max_current", 21))
     if max_current < min_current:
         raise ConfigError("max_current debe ser mayor o igual que min_current")
-    for key in ("max_current_p1", "max_current_p2"):
-        if 0 < int(raw.get(key) or 0) < min_current:
-            raise ConfigError(f"{key} debe ser 0 o mayor o igual que min_current")
+    if not 0 <= int(raw.get("dlb_margin_w", 60)) <= 1000:
+        raise ConfigError("dlb_margin_w debe estar entre 0 y 1000")
 
     known = {f for f in Config.__dataclass_fields__}
     values = {k: v for k, v in raw.items() if k in known}
     optional = ("car_soc_entity", "workday_entity", "charger_stop_entity", "charger_current_apply_entity",
-                "charger_current_readback_entity", "charger_state_entity")
+                "charger_current_readback_entity", "charger_state_entity", "voltage_entity")
     for key in optional:
         values[key] = str(values.get(key) or "").strip()
     start_domain = values["charger_start_entity"].split(".", 1)[0]

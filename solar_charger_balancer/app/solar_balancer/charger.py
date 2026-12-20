@@ -20,6 +20,10 @@ from .ha_client import HAClient, HAError, is_available, to_float
 _LOGGER = logging.getLogger(__name__)
 MAX_BACKOFF_S = 300
 MAX_START_ATTEMPTS = 3
+# Si el cargador baja la intensidad por su cuenta (p. ej. su DLB físico) tras haber aceptado la nuestra,
+# se respeta durante este tiempo en vez de reenviar la orden y entrar en una pelea con él.
+YIELD_GRACE_S = 45  # una orden nuestra tarda esto en reflejarse antes de poder atribuir la bajada a otro
+YIELD_HOLD_S = 300
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,10 @@ class Charger:
         self._start_attempts = 0
         self._failures = 0
         self._next_attempt: datetime | None = None
+        self.external_limit: float | None = None  # intensidad impuesta por el propio cargador
+        self._external_since: datetime | None = None
+        self._sent_at: datetime | None = None  # última vez que enviamos una intensidad
+        self._reached = False  # el cargador ya ha reflejado la intensidad deseada
 
     # ------------------------------------------------------------------ lectura
     def read(self, r: ChargerReadings, now: datetime) -> list[str]:
@@ -101,12 +109,41 @@ class Charger:
             self.actual_on = r.start["state"] == "on"
         if self.actual_on:
             self._start_attempts, self.start_blocked = 0, False
+        self._track_external(now, events)
         return events
+
+    def _track_external(self, now: datetime, events: list[str]) -> None:
+        """Detecta que el cargador ha bajado la intensidad por su cuenta (no por una orden nuestra)."""
+        if not (self.desired_on and self.actual_on) or self.desired_current is None or self.actual_current is None:
+            if self.external_limit is not None:
+                self.external_limit = None
+                events.append("external_limit_end")
+            return
+        actual, want = round(self.actual_current), self.desired_current
+        if actual >= want:
+            if actual == want:
+                self._reached = True
+            if self.external_limit is not None:
+                self.external_limit = None
+                events.append("external_limit_end")
+            return
+        if self.external_limit is not None:
+            self.external_limit = float(actual)
+            if (now - self._external_since).total_seconds() >= YIELD_HOLD_S:
+                self.external_limit, self._reached = None, False
+                events.append("external_limit_end")
+            return
+        landed = self._sent_at is None or (now - self._sent_at).total_seconds() >= YIELD_GRACE_S
+        if self._reached and landed:
+            self.external_limit, self._external_since = float(actual), now
+            events.append("external_limit")
 
     # ------------------------------------------------------------------ deseado
     def set_desired(self, on: bool, current: int) -> None:
         if (on, current) != (self.desired_on, self.desired_current):
             self._failures, self._next_attempt = 0, None
+        if current != self.desired_current:
+            self.external_limit, self._reached = None, False
         if not on:
             self._start_attempts, self.start_blocked = 0, False
         self.desired_on, self.desired_current = on, current
@@ -116,7 +153,11 @@ class Charger:
         self.desired_on = None
 
     def _current_ok(self) -> bool:
-        return self.actual_current is None or self.desired_current is None or round(self.actual_current) == self.desired_current
+        if self.actual_current is None or self.desired_current is None:
+            return True
+        actual = round(self.actual_current)
+        # Si el propio cargador ha bajado la intensidad, se respeta (no se reenvía la orden).
+        return actual == self.desired_current or (self.external_limit is not None and actual < self.desired_current)
 
     def _onoff_ok(self) -> bool:
         if self.actual_on is None:  # sin forma de leer el estado: se confía en la última orden enviada
@@ -151,6 +192,11 @@ class Charger:
         elif self.e.stop:
             await self._press(self.e.stop)
 
+    async def stop_now(self) -> None:
+        """Detiene la carga ya (parada previa a un reinicio), sin esperar a la reconciliación."""
+        await self._stop()
+        self._commanded_on = False
+
     async def reconcile(self, now: datetime) -> str | None:
         """Envía órdenes si hace falta. Devuelve una descripción de lo enviado o None."""
         if self.in_sync():
@@ -162,6 +208,7 @@ class Charger:
         try:
             if not self._current_ok():
                 await self._send_current()
+                self._sent_at, self._reached = now, False
                 sent.append(f"{self.desired_current} A")
             if not self._onoff_ok():
                 if self.desired_on:

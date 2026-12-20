@@ -5,6 +5,9 @@ from datetime import datetime
 
 from .config import Config
 
+# Festivos nacionales de fecha fija que la CNMC trata como P2 en la 2.0TD (Circular 3/2020).
+NATIONAL_HOLIDAYS = frozenset({(1, 1), (1, 6), (5, 1), (8, 15), (10, 12), (11, 1), (12, 6), (12, 8), (12, 25)})
+
 
 class Tariff:
     def __init__(self, config: Config):
@@ -26,5 +29,14 @@ class Tariff:
         return None
 
     def power_period(self, when: datetime, workday_override: bool | None = None) -> str:
-        """Periodo de potencia 2.0TD: P1 (punta) laborables de 8 a 24 h; P2 (valle) el resto."""
-        return "P1" if self.is_workday(when, workday_override) and when.hour >= 8 else "P2"
+        """Periodo de potencia 2.0TD: P1 (punta) laborables de 8 a 24 h; P2 (valle) el resto.
+
+        Para proteger el contador se elige el lado conservador: si las fuentes discrepan (festivo
+        nacional fijo, lista de festivos, sensor Workday), gana P1, que tiene la potencia más baja.
+        """
+        if when.weekday() >= 5 or when.hour < 8:
+            return "P2"
+        if workday_override is True:
+            return "P1"
+        holiday = (when.month, when.day) in NATIONAL_HOLIDAYS or when.date() in self._holidays
+        return "P2" if holiday else "P1"

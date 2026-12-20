@@ -118,6 +118,21 @@ ENTITIES: list[Entity] = [
     _sensor("forced_status", "Carga forzada estado", icon="mdi:calendar-clock"),
     _sensor("last_event", "Último evento", icon="mdi:text-box-outline", attrs=True),
     Entity("binary_sensor", "charger_online", "Cargador en línea", {"device_class": "connectivity"}),
+    # DLB virtual: techo dinámico de intensidad según la casa y la potencia contratada.
+    _sensor("dlb_state", "DLB estado", icon="mdi:shield-check", attrs=True),
+    _sensor("dlb_cap", "DLB intensidad máxima", "A", "current", "measurement", "mdi:current-ac", 0, attrs=True),
+    # Latido: caduca a los 60 s si el addon deja de publicarlo (el vigilante de HA actúa entonces).
+    Entity("binary_sensor", "dlb_ok", "DLB vigilancia", {"device_class": "running", "expire_after": 60}),
+    Entity("switch", "dlb_enabled", "DLB activo", {"icon": "mdi:shield-lock"}),
+    # Potencia contratada y periodo vigentes: fuente única para HA. Conservan el último valor aunque
+    # el addon no esté (sin topic de disponibilidad, el mensaje retenido sigue valiendo).
+    Entity("sensor", "contracted_power", "Potencia contratada vigente",
+           {"unit_of_measurement": "kW", "device_class": "power", "state_class": "measurement",
+            "icon": "mdi:transmission-tower", "suggested_display_precision": 2, "always_available": True,
+            "json_attributes_topic": f"{PREFIX}/contracted_power/attributes"}),
+    Entity("sensor", "power_period", "Periodo de potencia", {"icon": "mdi:clock-outline", "always_available": True}),
+    Entity("button", "hold_restart", "Pausar carga por reinicio", {"icon": "mdi:pause-circle"}),
+    Entity("button", "release_hold", "Reanudar carga tras reinicio", {"icon": "mdi:play-circle"}),
     Entity("switch", "enabled", "Control automático", {"icon": "mdi:robot"}),
     Entity("text", "forced_start", "Carga forzada inicio",
            {"icon": "mdi:clock-start", "pattern": r"^\s*(\d{4}-\d{2}-\d{2}[ T])?\d{1,2}:\d{2}\s*$", "max": 20}),
@@ -162,17 +177,20 @@ class MqttBridge:
 
     def _device(self) -> dict:
         return {"identifiers": [PREFIX], "name": DEVICE_NAME, "manufacturer": "Solar Charger Net Balancer",
-                "model": "Addon Home Assistant", "sw_version": "0.9.5"}
+                "model": "Addon Home Assistant", "sw_version": "0.10.0"}
 
     def _discovery(self, entity: Entity) -> dict:
+        extra = dict(entity.extra)
+        always = extra.pop("always_available", False)
         payload: dict[str, Any] = {
             "name": entity.name,
             "unique_id": f"{PREFIX}_{entity.key}",
             "device": self._device(),
-            "availability_topic": AVAILABILITY,
             "has_entity_name": True,
-            **entity.extra,
+            **extra,
         }
+        if not always:
+            payload["availability_topic"] = AVAILABILITY
         if entity.component != "button":
             payload["state_topic"] = entity.state_topic
         if entity.component in COMMANDABLE:
@@ -218,7 +236,7 @@ class MqttBridge:
         payload = msg.payload.decode("utf-8", "ignore")
         self._loop.call_soon_threadsafe(self._on_command, key, payload)
 
-    def publish_state(self, key: str, value: Any, attributes: dict | None = None) -> None:
+    def publish_state(self, key: str, value: Any, attributes: dict | None = None, force: bool = False) -> None:
         entity = BY_KEY[key]
         if value is None:
             # "None" deja el sensor en desconocido sin que HA lo rechace como valor no numérico.
@@ -236,12 +254,12 @@ class MqttBridge:
                 text = "0"
         else:
             text = str(value)
-        self._send(entity.state_topic, text)
+        self._send(entity.state_topic, text, force)
         if attributes is not None:
             self._send(f"{PREFIX}/{key}/attributes", json.dumps(attributes, ensure_ascii=False, default=str))
 
-    def _send(self, topic: str, payload: str) -> None:
-        if self._last.get(topic) == payload:
+    def _send(self, topic: str, payload: str, force: bool = False) -> None:
+        if self._last.get(topic) == payload and not force:
             return
         self._last[topic] = payload
         self._client.publish(topic, payload, retain=True)

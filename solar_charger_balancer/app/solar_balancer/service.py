@@ -11,9 +11,10 @@ from zoneinfo import ZoneInfo
 
 from .billing import compensation_effect, compute_bill, month_forecast, solar_value
 from .charger import Charger, ChargerEntities, ChargerReadings
-from .config import Config, limit_for, power_on
+from .config import Config, contracted_kw, power_on, static_limit
 from . import datadis
 from .controller import ControlInputs, ControlParams, decide, minutes_left_in_hour
+from .dlb import Dlb, DlbInputs, DlbOutput, DlbParams
 from .energy import CounterTracker, HourRecord, compute_stats, coverage, daily_history, month_split
 from .forced import ForcedCharge, ScheduleError, parse_start
 from .ha_client import HAClient, HAError, is_available, to_float
@@ -22,7 +23,7 @@ from .storage import save_state
 from .tariff import Tariff
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "0.9.5"
+VERSION = "0.10.0"
 KEEP_DAYS = 400
 TRACE_LEN = 2500
 # Una potencia doméstica mayor que esto es una lectura errónea del sensor (p. ej. el Beny
@@ -30,6 +31,10 @@ TRACE_LEN = 2500
 MAX_PLAUSIBLE_KW = 30.0
 EV_SPIKE_HOLD_MINUTES = 3
 NOTIFICATION_ID = "solar_charger_balancer_offline"
+DLB_NOTIFICATION_ID = "solar_charger_balancer_dlb"
+HOLD_MAX_MINUTES = 20  # parada por reinicio: caduca sola aunque nadie la libere
+HOLD_RELEASE_AFTER_S = 90  # Home Assistant de nuevo operativo durante este tiempo -> se reanuda
+SHUTDOWN_STOP_TIMEOUT_S = 6
 
 
 def _stamp(state: dict | None) -> datetime | None:
@@ -106,11 +111,34 @@ class Balancer:
         # integrar esa potencia) también se ignora un rato para que el pico no entre por ahí.
         self._ev_spike_until: datetime | None = None
         self.wake = asyncio.Event()
+        # Petición de la carga solar o forzada (encender, amperios) antes de aplicar el DLB. El cargador
+        # recibe el resultado de combinarla con el techo del DLB (_apply).
+        self.request: tuple[bool, int] | None = None
+        self.dlb = Dlb(DlbParams(
+            min_current=config.min_current, max_current=config.max_current, margin_kw=config.dlb_margin_w / 1000.0,
+            voltage_high=float(config.voltage), voltage_low=round(config.voltage * 0.96),
+            pause_delay_s=config.dlb_pause_delay_seconds, up_hold_s=config.dlb_up_hold_seconds,
+            resume_hold_s=config.dlb_resume_hold_seconds, data_max_age_s=config.dlb_data_max_age_seconds))
+        self.dlb_active = True  # False = solo registra lo que haría, sin limitar la carga
+        self.dlb_out: DlbOutput | None = None
+        self.hold_until: datetime | None = None  # parada temporal por reinicio de HA o del addon
+        self._hold_ok_since: datetime | None = None
+        self.restart_stop = False
+        self._last_final: tuple[bool, int] | None = None
+        self._was_limited = False
+        self._io = asyncio.Lock()
+        self._dlb_running = False  # el ciclo rápido está en marcha: hasta su primer resultado no se arranca nada
 
     # ------------------------------------------------------------------ estado
     def restore(self, data: dict, now: datetime) -> None:
         self.records = [HourRecord.from_dict(r) for r in data.get("records", [])]
         self.enabled = data.get("enabled", True)
+        self.dlb_active = data.get("dlb_active", True)
+        if data.get("hold_until"):
+            until = datetime.fromisoformat(data["hold_until"])
+            self.hold_until = until if until > now else None
+        if data.get("restart_stop"):
+            self.event("Arranque tras una parada por reinicio: la carga se reanuda cuando el DLB lo permita")
         self.stats_view = data.get("stats_view", "General")
         self.forced_inputs.update(data.get("forced_inputs", {}))
         if data.get("forced"):
@@ -145,6 +173,9 @@ class Balancer:
             "counters": {k: c.last for k, c in self.counters.items()},
             "ev_total": self.ev_total,
             "enabled": self.enabled,
+            "dlb_active": self.dlb_active,
+            "hold_until": self.hold_until.isoformat() if self.hold_until else None,
+            "restart_stop": self.restart_stop,
             "stats_view": self.stats_view,
             "forced": self.forced.to_dict() if self.forced else None,
             "forced_inputs": self.forced_inputs,
@@ -162,9 +193,12 @@ class Balancer:
         self.events.appendleft({"time": stamp.strftime("%d/%m %H:%M"), "level": level, "text": text})
         _LOGGER.log(logging.getLevelName(level.upper()), text)
 
+    def power_period_at(self, when: datetime) -> str:
+        return self.tariff.power_period(when, self.workday_override)
+
     def max_current_at(self, when: datetime) -> int:
-        """Intensidad máxima permitida a esa hora según el periodo de potencia (P1 o P2)."""
-        return limit_for(self.cfg, self.tariff.power_period(when, self.workday_override))
+        """Intensidad máxima con la casa en reposo a esa hora: se deriva de la potencia contratada de la tarifa."""
+        return static_limit(self.cfg, self.power_period_at(when), when.date())
 
     def _price(self, when: datetime) -> float:
         price = self.tariff.price_at(when, self.workday_override)
@@ -195,9 +229,23 @@ class Balancer:
         if key == "enabled":
             self.enabled = payload.upper() == "ON"
             if not self.enabled:
+                self.request = None
+                self._last_final, self._was_limited = None, False
                 self.charger.release()
             self.event("Control automático " + ("activado" if self.enabled else "desactivado"))
             self.last_decision_at = None
+        elif key == "dlb_enabled":
+            self.dlb_active = payload.upper() == "ON"
+            self.event("DLB " + ("activo: limita la carga" if self.dlb_active else "en modo solo registro"))
+            self._apply(now)
+        elif key == "hold_restart":
+            self.hold_until = now + timedelta(minutes=HOLD_MAX_MINUTES)
+            self._hold_ok_since = None
+            self.event("Carga parada temporalmente por un reinicio de Home Assistant")
+            self.last_decision_at = None
+            self._apply(now)
+        elif key == "release_hold":
+            self._release_hold("manual")
         elif key == "maintenance":
             self._maintenance(payload)
         elif key == "stats_view":
@@ -214,7 +262,7 @@ class Balancer:
             if key == "forced_hours":
                 self.forced_inputs["hours"] = value
             else:
-                top = max(limit_for(self.cfg, "P1"), limit_for(self.cfg, "P2"))
+                top = max(static_limit(self.cfg, "P1", now.date()), static_limit(self.cfg, "P2", now.date()))
                 self.forced_inputs["current"] = max(self.cfg.min_current, min(top, int(value)))
         elif key == "forced_schedule":
             try:
@@ -342,17 +390,32 @@ class Balancer:
             if self.soc.update_real(to_float(soc, unit_aware=False), stamp, self.ev_total):
                 self.event(f"Batería del coche (dato real): {to_float(soc, unit_aware=False):.0f} %")
 
-        changes = self.charger.read(ChargerReadings(ch_start, ch_cur, ch_readback, ch_state), now)
+        await self._ingest_charger(ChargerReadings(ch_start, ch_cur, ch_readback, ch_state), now)
+        self._check_hold(now, is_available(ch_state) or is_available(ch_cur))
+        async with self._io:
+            await self._control(now)
+            sent = await self.charger.reconcile(now)
+        self._after_send(now, sent)
+        self.publish(now)
+
+    async def _ingest_charger(self, readings: ChargerReadings, now: datetime) -> None:
+        """Estado real del cargador: eventos de conexión, enchufado y límite impuesto por el propio cargador."""
+        changes = self.charger.read(readings, now)
         for change in changes:
             if change == "plugged":
                 self.event("Coche conectado")
                 self.last_decision_at = None
             elif change == "unplugged":
                 self.event("Coche desconectado")
+            elif change == "external_limit":
+                ch = self.charger
+                self.event(f"El cargador ha limitado la intensidad por su cuenta a {ch.external_limit:g} A "
+                           f"(se pidieron {ch.desired_current} A): se respeta sin reenviar la orden", "warning")
+            elif change == "external_limit_end":
+                self.event("El cargador ya no limita la intensidad por su cuenta")
         await self._track_connectivity(next((c for c in changes if c in ("online", "offline")), None), now)
-        await self._control(now)
 
-        sent = await self.charger.reconcile(now)
+    def _after_send(self, now: datetime, sent: str | None) -> None:
         if sent or self._decided:
             self._trace(now, sent)
         self._decided = False
@@ -362,7 +425,45 @@ class Balancer:
                            "se reintentará cuando cambie el estado del cargador", "warning")
             else:
                 _LOGGER.info("Orden enviada al cargador: %s", sent)
-        self.publish(now)
+
+    # ------------------------------------------------------------------ parada por reinicio
+    def _check_hold(self, now: datetime, ha_ok: bool) -> None:
+        """La parada por reinicio se libera sola cuando Home Assistant lleva un rato operativo."""
+        if self.hold_until is None:
+            return
+        if now >= self.hold_until:
+            self._release_hold("caducada")
+            return
+        if not ha_ok:
+            self._hold_ok_since = None
+            return
+        self._hold_ok_since = self._hold_ok_since or now
+        if (now - self._hold_ok_since).total_seconds() >= HOLD_RELEASE_AFTER_S:
+            self._release_hold("Home Assistant operativo")
+
+    def _release_hold(self, why: str) -> None:
+        if self.hold_until is None:
+            return
+        self.hold_until = self._hold_ok_since = None
+        self.restart_stop = False
+        self.event(f"Fin de la parada por reinicio ({why}): la carga se reanuda según el DLB y la lógica solar")
+        self.last_decision_at = None
+        self._apply(self.now())
+        self.wake.set()
+
+    async def shutdown_stop(self) -> None:
+        """Antes de parar el addon: detiene la carga para que no quede sin vigilancia y se reanuda al volver."""
+        ch = self.charger
+        if not (ch.actual_on or (ch.desired_on and ch.online)):
+            return
+        now = self.now()
+        self.hold_until = now + timedelta(minutes=HOLD_MAX_MINUTES)
+        self.restart_stop = True
+        self.event("Parada del addon: se detiene la carga hasta que vuelva a estar operativo", "warning")
+        try:
+            await asyncio.wait_for(ch.stop_now(), SHUTDOWN_STOP_TIMEOUT_S)
+        except (HAError, TimeoutError) as err:
+            _LOGGER.warning("No se pudo detener la carga antes de parar el addon: %s", err)
 
     def _integrate_ev_power(self, now: datetime) -> tuple[float, tuple[datetime, datetime] | None]:
         """Energía del cargador desde la lectura anterior, por el método del trapecio sobre su potencia."""
@@ -391,6 +492,8 @@ class Balancer:
             "cargador": {"online": ch.online, "estado": ch.state_text, "cargando": ch.actual_on,
                          "A_real": ch.actual_current, "deseado": ch.desired_on, "A_deseado": ch.desired_current},
             "orden": sent, "lecturas": self._stamps_raw,
+            "dlb": None if self.dlb_out is None else {"tope_A": self.dlb_out.cap, "estado": self.dlb_out.state,
+                                                      "casa_kw": self.dlb_out.home_kw, "total_kw": self.dlb_out.total_kw},
         })
 
     def diagnostics(self) -> dict:
@@ -459,41 +562,146 @@ class Balancer:
         if self.forced and self.forced.is_active(now):
             self.mode = "Carga forzada"
             amps = max(self.cfg.min_current, min(self.forced.current_a, limit))
-            self.charger.set_desired(True, amps)
+            self._request(True, amps, now)
             self.forced_message = f"En curso hasta {self.forced.end:%H:%M} · {amps} A"
             return
         if not self.enabled:
             self.mode = "Manual (control desactivado)"
+            self.request = None
+            self._last_final, self._was_limited = None, False
             self.charger.release()
             return
         if not self.charger.car_connected:
             self.mode = "Coche desconectado"
-            self.charger.set_desired(False, self.charger.desired_current or self.cfg.min_current)
+            self._request(False, self.request[1] if self.request else self.cfg.min_current, now)
             self.decision = None
             return
 
         # Cambio de periodo (p. ej. a las 8:00 de un laborable): bajar al instante si se supera el límite.
-        if self.charger.desired_on and (self.charger.desired_current or 0) > limit:
-            self.event(f"Límite de intensidad del periodo: {self.charger.desired_current} → {limit} A")
-            self.charger.set_desired(True, limit)
+        if self.request and self.request[0] and self.request[1] > limit:
+            self.event(f"Límite de intensidad del periodo: {self.request[1]} → {limit} A")
+            self._request(True, limit, now)
         due = (self.last_decision_at is None or
                now - self.last_decision_at >= timedelta(minutes=self.cfg.decision_interval_minutes))
         if not due:
             return
-        charging = bool(self.charger.desired_on)
-        current = self.charger.desired_current or self.cfg.min_current
+        charging = bool(self.request and self.request[0])
+        current = self.request[1] if self.request else self.cfg.min_current
         d = decide(ControlInputs(now, self.acc["gen"], self.acc["home"], self.acc["ev"],
                                  self.powers["gen"], self.powers["home"], charging, current, self.last_switch),
                    replace(self.params, max_current=limit))
         self.decision, self.last_decision_at = d, now
         self._decided = True
-        if d.charge != charging or self.charger.desired_on is None:
+        if d.charge != charging or self.request is None:
             self.last_switch = now
             self.event(("Arranque a %d A" % d.current_a if d.charge else "Pausa") + f" · {d.reason}")
         elif d.charge and d.current_a != current:
             self.event(f"Ajuste {current} → {d.current_a} A · {d.reason}")
-        self.charger.set_desired(d.charge, d.current_a)
+        self._request(d.charge, d.current_a, now)
         self.mode = "Solar · cargando" if d.charge else "Solar · en pausa"
+
+    # ------------------------------------------------------------------ DLB
+    def _request(self, on: bool, amps: int, now: datetime) -> None:
+        """Registra lo que piden la carga solar o forzada y lo combina con el techo del DLB."""
+        self.request = (on, amps)
+        self._apply(now)
+
+    def final_target(self) -> tuple[bool, int] | None:
+        """Lo que se pide al cargador: la petición solar/forzada limitada por el DLB y por la parada por reinicio."""
+        if self.request is None:
+            return None
+        on, amps = self.request
+        if not on:
+            return False, amps
+        if self.hold_until is not None:
+            return False, self.cfg.min_current
+        out = self.dlb_out
+        if self.dlb_active and out is None and self._dlb_running:
+            return False, self.cfg.min_current
+        if self.dlb_active and out is not None:
+            if out.paused or out.cap < self.cfg.min_current:
+                return False, self.cfg.min_current
+            amps = min(amps, out.cap)
+        return True, amps
+
+    def _apply(self, now: datetime) -> None:
+        final = self.final_target()
+        if final is None:
+            return
+        req = self.request
+        limited = bool(req and req[0] and (not final[0] or final[1] < req[1]))
+        if final != self._last_final or limited != self._was_limited:
+            why = ("parada por reinicio" if self.hold_until is not None
+                   else (self.dlb_out.reason if self.dlb_out else ""))
+            if limited and not final[0]:
+                self.event("DLB: carga pausada" + (f" · {why}" if why else ""))
+            elif limited:
+                self.event(f"DLB: intensidad limitada a {final[1]} A (se pedían {req[1]} A) · {why}")
+            elif self._was_limited:
+                self.event("DLB: sin limitación, la carga sigue lo que piden la lógica solar o la carga forzada")
+            self._last_final, self._was_limited = final, limited
+        self.charger.set_desired(*final)
+
+    async def dlb_tick(self) -> None:
+        """Ciclo rápido del DLB: lee la casa y el cargador, recalcula el techo y lo aplica al instante."""
+        now = self.now()
+        c = self.cfg
+        ids = [c.home_power_entity, c.charger_power_entity, c.voltage_entity, c.charger_start_entity,
+               c.charger_current_entity, c.charger_current_readback_entity, c.charger_state_entity]
+        home, ev, volt, ch_start, ch_cur, ch_readback, ch_state = await asyncio.gather(*(self._read(i) for i in ids))
+        await self._ingest_charger(ChargerReadings(ch_start, ch_cur, ch_readback, ch_state), now)
+        self._check_hold(now, is_available(home))
+
+        home_kw, ev_kw = to_float(home), to_float(ev)
+        if ev_kw is not None and abs(ev_kw) > MAX_PLAUSIBLE_KW:
+            ev_kw = None
+        if home_kw is not None and abs(home_kw) > MAX_PLAUSIBLE_KW:
+            home_kw = None
+        if c.home_includes_charger and home_kw is not None:
+            home_kw = max(0.0, home_kw - (ev_kw or 0.0))
+        stamp = _stamp(home) if is_available(home) else None
+        age = (now - stamp).total_seconds() if stamp else None
+        period = self.power_period_at(now)
+        limit_kw = contracted_kw(c, period, now.date())
+        volts = to_float(volt, unit_aware=False) if is_available(volt) else None
+        charging = bool(self.charger.actual_on or (self.charger.desired_on and self.charger.online))
+        final = self.final_target()
+        commanded = final[1] if final and final[0] and self.charger.desired_on else None
+        out = self.dlb.step(DlbInputs(now, limit_kw, home_kw, age, ev_kw, volts, charging, commanded))
+        self.dlb_out = out
+        if out.event:
+            self.event(out.event + ("" if self.dlb_active else " (solo registro)"),
+                       "warning" if out.state in ("Pausado", "Sin datos", "Corrigiendo") else "info")
+        self._publish_dlb(now, period, limit_kw)
+        if self.dlb_active or self.hold_until is not None:
+            async with self._io:
+                self._apply(now)
+                sent = await self.charger.reconcile(now)
+            self._after_send(now, sent)
+
+    def _publish_dlb(self, now: datetime, period: str, limit_kw: float) -> None:
+        if not self.pub:
+            return
+        out, p = self.dlb_out, self.pub.publish_state
+        p1, p2 = power_on(self.cfg, now.date())
+        p("contracted_power", limit_kw, {"periodo": period, "p1": p1, "p2": p2,
+                                         "objetivo_dlb": round(limit_kw - self.cfg.dlb_margin_w / 1000, 3)})
+        p("power_period", period)
+        p("dlb_enabled", self.dlb_active)
+        if out is None:
+            return
+        final = self.final_target()
+        mode = "activo" if self.dlb_active else "solo registro"
+        attrs = {"modo": mode, "motivo": out.reason, "periodo": period, "limite_kw": limit_kw,
+                 "objetivo_kw": out.target_kw, "casa_kw": out.home_kw, "cargador_kw": out.ev_kw,
+                 "total_kw": out.total_kw, "caben_a": out.headroom_a, "tension_v": out.voltage_used,
+                 "pide_a": self.request[1] if self.request and self.request[0] else None,
+                 "aplicado_a": final[1] if final and final[0] else 0,
+                 "parada_por_reinicio": self.hold_until.isoformat() if self.hold_until else None}
+        p("dlb_state", out.state if self.dlb_active else f"{out.state} (solo registro)", attrs)
+        p("dlb_cap", out.cap, attrs)
+        # Latido: se publica en cada ciclo aunque no cambie; en HA caduca si el addon deja de publicarlo.
+        p("dlb_ok", bool(out.valid), force=True)
 
     # ------------------------------------------------------------------ publicación
     def publish(self, now: datetime) -> None:
@@ -647,9 +855,33 @@ class Balancer:
         self.pub.publish_state("datadis_bill", current["total"] if current else None,
                                {"actual": current, "anterior": previous, "error": self.datadis.error})
 
+    async def _dlb_loop(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await self.dlb_tick()
+            except Exception:  # noqa: BLE001 - un ciclo fallido no debe detener el DLB
+                _LOGGER.exception("Error en el ciclo del DLB")
+            try:
+                await asyncio.wait_for(stop.wait(), self.cfg.dlb_interval_seconds)
+            except TimeoutError:
+                pass
+
     async def run(self, stop: asyncio.Event) -> None:
         save_every = max(1, 300 // self.cfg.poll_interval_seconds)
         tick = 0
+        self._dlb_running = True
+        dlb_task = asyncio.ensure_future(self._dlb_loop(stop))
+        try:
+            await self._run(stop, save_every, tick)
+        finally:
+            self._dlb_running = False
+            dlb_task.cancel()
+            try:
+                await dlb_task
+            except asyncio.CancelledError:
+                pass
+
+    async def _run(self, stop: asyncio.Event, save_every: int, tick: int) -> None:
         while not stop.is_set():
             commanded = self.wake.is_set()
             self.wake.clear()

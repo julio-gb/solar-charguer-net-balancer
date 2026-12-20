@@ -50,6 +50,30 @@ En ambas:
 Las lecturas que llegan tarde tras el cambio de hora se reparten entre la hora anterior y
 la nueva según su marca de tiempo (la hora anterior se cierra 10 min después).
 
+## DLB virtual (límite dinámico de potencia)
+El DLB reparte la potencia contratada entre la casa y el coche. Cada `dlb_interval_seconds` (5 s) lee
+la potencia de la casa y calcula cuántos amperios caben: `(contratada − margen − casa) / tensión`,
+con la potencia contratada del periodo vigente (P1 laborables de 8 a 24 h, P2 el resto) de la sección
+Factura. Es el techo de lo que pida la carga solar o forzada: nunca arranca ni sube por encima.
+
+- **Baja** al instante; **sube** solo si el margen se mantiene `dlb_up_hold_seconds`.
+- **Pausa** si no caben ni los amperios mínimos durante `dlb_pause_delay_seconds`, y **reanuda**
+  tras `dlb_resume_hold_seconds` de margen sostenido.
+- **Sin datos** de la casa (o con más de `dlb_data_max_age_seconds` de antigüedad) pausa la carga.
+- **Lazo cerrado**: si el coche consume más de lo ordenado y el total supera el objetivo, baja la orden.
+- **Tensión**: `voltage_entity` da la tensión real. Para calcular lo que cabe se usa la mayor
+  (mínimo la tensión fija); para recortar, la menor.
+- **Cargador con DLB propio**: si el cargador baja su intensidad tras aceptar la orden, el addon lo
+  respeta y no la reenvía. Conviene fijar el límite del DLB del cargador algo por encima de la
+  potencia contratada más alta.
+- El interruptor «DLB activo» lo apaga (modo solo registro: calcula y publica, pero no limita).
+- **Latido**: `DLB vigilancia` se publica en cada ciclo y caduca a los 60 s si el addon se detiene.
+  Un vigilante en Home Assistant puede parar la carga si el latido falta.
+- **Reinicios**: al parar el addon se detiene la carga y se retoma sola. Para reiniciar HA, la
+  automatización de ejemplo pulsa «Pausar carga por reinicio» al apagarse HA; la parada se libera
+  cuando HA lleva 90 s operativo (y caduca sola a los 20 min).
+- Limitación: con el control automático desactivado el DLB no actúa sobre el cargador.
+
 ## Carga forzada
 Desde las entidades del addon: indica el **inicio** (`AAAA-MM-DD HH:MM` o `HH:MM`), la
 **duración** y la **intensidad**, y pulsa **Programar carga forzada**. Es puntual: ignora las

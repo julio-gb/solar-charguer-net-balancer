@@ -52,9 +52,16 @@ SECTIONS = [
         _entity("charger_current_readback_entity", "Intensidad actual del cargador", "Opcional. Sensor con la intensidad que el cargador tiene aplicada.", ["sensor"], ["A"], ["current"], required=False),
         _num("voltage", "Tensión", "Tensión de la instalación.", "int", 100, 400, 1, "V"),
         _num("min_current", "Intensidad mínima", "Mínimo que admite el cargador.", "int", 1, 32, 1, "A"),
-        _num("max_current", "Intensidad máxima", "Límite configurado en el cargador.", "int", 1, 32, 1, "A"),
-        _num("max_current_p1", "Intensidad máxima en punta (P1)", "Laborables de 8 a 24 h. 0 = usar la intensidad máxima general.", "int", 0, 32, 1, "A"),
-        _num("max_current_p2", "Intensidad máxima en valle (P2)", "De 0 a 8 h, fines de semana y festivos. 0 = usar la intensidad máxima general.", "int", 0, 32, 1, "A"),
+        _num("max_current", "Intensidad máxima", "Tope absoluto del cargador. Los límites por periodo se derivan de la potencia contratada (sección Factura) y del DLB.", "int", 1, 32, 1, "A"),
+    ]},
+    {"title": "DLB (límite dinámico de potencia)", "fields": [
+        _entity("voltage_entity", "Tensión real de la red", "Opcional. Sensor de tensión (V); si falta se usa la tensión fija de la sección Cargador.", ["sensor"], ["V"], ["voltage"], required=False),
+        _num("dlb_margin_w", "Margen bajo la potencia contratada", "El DLB limita la carga para que casa + coche queden esta potencia por debajo de la contratada del periodo.", "int", 0, 1000, 10, "W"),
+        _num("dlb_interval_seconds", "Intervalo del DLB", "Cada cuánto recalcula el techo de intensidad.", "int", 2, 30, 1, "s"),
+        _num("dlb_pause_delay_seconds", "Espera antes de pausar", "Tiempo sin caber ni la intensidad mínima antes de pausar la carga.", "int", 0, 120, 1, "s"),
+        _num("dlb_up_hold_seconds", "Margen sostenido para subir", "Tiempo con margen estable antes de subir la intensidad.", "int", 10, 600, 5, "s"),
+        _num("dlb_resume_hold_seconds", "Margen sostenido para reanudar", "Tiempo con margen estable antes de reanudar una pausa.", "int", 30, 1800, 10, "s"),
+        _num("dlb_data_max_age_seconds", "Antigüedad máxima de la potencia del hogar", "Con una lectura más vieja, el DLB pausa la carga.", "int", 20, 600, 5, "s"),
     ]},
     {"title": "Coche y calendario", "fields": [
         _entity("car_soc_entity", "Batería del coche", "Opcional. Se usa como punto de partida de la estimación.", ["sensor"], ["%"], ["battery"], required=False),
@@ -183,9 +190,6 @@ def check(raw: dict) -> tuple[dict, dict[str, str]]:
         errors["charger_stop_entity"] = "Con un botón de iniciar carga hace falta el botón de parar."
     if not errors and clean["max_current"] < clean["min_current"]:
         errors["max_current"] = "Debe ser mayor o igual que la intensidad mínima."
-    for key in ("max_current_p1", "max_current_p2"):
-        if not errors and 0 < clean[key] < clean["min_current"]:
-            errors[key] = "Debe ser 0 o mayor o igual que la intensidad mínima."
     return clean, errors
 
 

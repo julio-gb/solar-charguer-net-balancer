@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.10.0
+- **DLB virtual** (límite dinámico de potencia). Casa + coche no superan la potencia contratada del
+  periodo menos un margen (`dlb_margin_w`, 60 W). El techo de intensidad es
+  `(contratada − margen − potencia de la casa) / tensión`: depende solo de la casa, así que no oscila
+  aunque el cargador tarde en obedecer. Baja al instante, sube tras `dlb_up_hold_seconds` de margen
+  sostenido, pausa la carga si no caben ni los amperios mínimos (tras `dlb_pause_delay_seconds`) y la
+  reanuda tras `dlb_resume_hold_seconds`. Solo limita: la carga solar o forzada decide si se carga y
+  cuánto se pide. Sin datos fiables de la casa pausa la carga. Si el coche consume más de lo
+  ordenado, un lazo cerrado baja la orden. Se puede apagar con el interruptor «DLB activo» (modo
+  solo registro).
+- **Los límites salen de la tarifa**: `contracted_power_*` y `power_changes` son la única fuente. La
+  intensidad máxima por periodo se deriva de ellos (`max_current_p1/p2` quedan obsoletos e ignorados).
+  El periodo P1/P2 elige el lado conservador si el calendario y el sensor de laborables discrepan.
+- Tensión real (`voltage_entity`): se usa para pasar kW a amperios, siempre hacia el lado seguro.
+- **Regla de cesión**: si el propio cargador (su DLB físico) baja la intensidad después de haber
+  aceptado la orden, el addon lo respeta y no reenvía su orden (antes se peleaban).
+- **Parada por reinicio**: al parar el addon, o al pulsar «Pausar carga por reinicio» (HA lo hace al
+  apagarse), la carga se detiene y se reanuda sola cuando Home Assistant lleva 90 s operativo.
+- Nuevas entidades: `DLB estado`, `DLB intensidad máxima`, `DLB vigilancia` (latido que caduca a los
+  60 s), `DLB activo`, `Potencia contratada vigente` y `Periodo de potencia` (conservan el último valor
+  aunque el addon no esté), y los botones de parada/reanudación por reinicio.
+
 ## 0.9.6
 - Intensidad máxima por periodo de potencia: `max_current_p1` (punta: laborables de 8 a 24 h) y
   `max_current_p2` (valle: 0-8 h, fines de semana y festivos). 0 usa `max_current`. Rigen en las
